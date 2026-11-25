@@ -116,7 +116,11 @@ fn entries_for(root: &Path) -> Vec<(String, bool)> {
 
 /// Ranked `@path` suggestions for the typed token (which includes the `@`).
 pub(super) fn suggestions(token: &str) -> Vec<(String, &'static str)> {
-    let query = token.trim_start_matches('@').to_lowercase();
+    let raw = token.trim_start_matches('@');
+    if raw.starts_with('~') || raw.starts_with('/') {
+        return absolute_suggestions(raw);
+    }
+    let query = raw.to_lowercase();
     let Ok(root) = std::env::current_dir() else {
         return Vec::new();
     };
@@ -165,6 +169,67 @@ pub(super) fn suggestions(token: &str) -> Vec<(String, &'static str)> {
         .collect()
 }
 
+/// Suggestions for `@~/...` and `@/...`: list one directory level of the
+/// typed parent directory and filter by the typed name fragment.
+fn absolute_suggestions(raw: &str) -> Vec<(String, &'static str)> {
+    // `@~` alone behaves like `@~/`.
+    let raw = if raw == "~" { "~/" } else { raw };
+    let (dir_part, frag) = match raw.rfind('/') {
+        Some(i) => (&raw[..=i], &raw[i + 1..]),
+        None => return Vec::new(),
+    };
+    let dir_path: PathBuf = if let Some(rest) = dir_part.strip_prefix("~/") {
+        match std::env::var_os("HOME") {
+            Some(home) => PathBuf::from(home).join(rest),
+            None => return Vec::new(),
+        }
+    } else if dir_part.starts_with('/') {
+        PathBuf::from(dir_part)
+    } else {
+        return Vec::new();
+    };
+    let Ok(read) = std::fs::read_dir(&dir_path) else {
+        return Vec::new();
+    };
+    let frag_lower = frag.to_lowercase();
+    let show_hidden = frag.starts_with('.');
+    let mut scored: Vec<(u8, i32, String, bool)> = Vec::new();
+    for entry in read.flatten().take(MAX_ENTRIES) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == ".DS_Store" || (!show_hidden && name.starts_with('.')) {
+            continue;
+        }
+        // Follow symlinks so linked directories still read as dirs.
+        let is_dir = std::fs::metadata(entry.path())
+            .map(|m| m.is_dir())
+            .unwrap_or(false);
+        let lower = name.to_lowercase();
+        let rank = if frag_lower.is_empty() || lower.starts_with(&frag_lower) {
+            (2, 0)
+        } else if let Some(score) = crate::tui::fuzzy::fuzzy_score(&frag_lower, &lower) {
+            (0, score)
+        } else {
+            continue;
+        };
+        let mut full = format!("{dir_part}{name}");
+        if is_dir {
+            full.push('/');
+        }
+        scored.push((rank.0, rank.1, full, is_dir));
+    }
+    scored.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| b.1.cmp(&a.1))
+            .then_with(|| a.2.len().cmp(&b.2.len()))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    scored.truncate(200);
+    scored
+        .into_iter()
+        .map(|(_, _, p, is_dir)| (format!("@{p}"), if is_dir { DIR_HELP } else { FILE_HELP }))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,5 +241,19 @@ mod tests {
         assert_eq!(active_at_token("mail a@b.com", 12), None);
         assert_eq!(active_at_token("@src bitti", 10), None);
         assert_eq!(active_at_token("selam", 5), None);
+    }
+
+    #[test]
+    fn absolute_and_home_paths() {
+        let root = suggestions("@/");
+        assert!(root.iter().any(|(s, h)| s == "@/tmp/" || (s.starts_with("@/") && *h == DIR_HELP)));
+        let filtered = suggestions("@/us");
+        assert!(filtered.iter().any(|(s, _)| s == "@/usr/"));
+        if std::env::var_os("HOME").is_some() {
+            let home = suggestions("@~/");
+            assert!(home.iter().all(|(s, _)| s.starts_with("@~/")));
+            assert!(!home.is_empty());
+            assert!(!suggestions("@~").is_empty());
+        }
     }
 }
