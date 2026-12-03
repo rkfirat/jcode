@@ -231,6 +231,7 @@ pub fn hook_commands(event: &str) -> Vec<String> {
     let raw = match event {
         "turn_start" => hooks.turn_start.as_ref(),
         "turn_end" => hooks.turn_end.as_ref(),
+        "turn_stop" => hooks.turn_stop.as_ref(),
         "session_start" => hooks.session_start.as_ref(),
         "session_end" => hooks.session_end.as_ref(),
         "pre_tool" => hooks.pre_tool.as_ref(),
@@ -696,6 +697,106 @@ async fn run_pre_tool_command(
             CommandVerdict::default()
         }
     }
+}
+
+/// Run the `turn_stop` gate hooks when a turn is about to end (Claude Code
+/// `Stop` equivalent). Returns the continuation reasons when any hook asks the
+/// agent to keep going: exit 2 (stderr is the reason) or exit 0 with a JSON
+/// object `{"decision":"block","reason":...}`. Every other outcome (other
+/// exits, invalid output, timeout, spawn failure) lets the turn end.
+pub async fn run_turn_stop_gate(event: &HookEvent) -> Option<String> {
+    let command_lines = hook_commands("turn_stop");
+    if command_lines.is_empty() {
+        return None;
+    }
+    let timeout = std::time::Duration::from_millis(
+        crate::config::config().hooks.turn_stop_timeout_ms.max(1),
+    );
+    let mut reasons = Vec::new();
+    for command_line in command_lines {
+        if let Some(reason) = run_turn_stop_command(&command_line, event, timeout).await {
+            reasons.push(reason);
+        }
+    }
+    (!reasons.is_empty()).then(|| reasons.join("\n\n"))
+}
+
+async fn run_turn_stop_command(
+    command_line: &str,
+    event: &HookEvent,
+    timeout: std::time::Duration,
+) -> Option<String> {
+    let std_cmd = match build_hook_process(command_line, event) {
+        Ok(cmd) => cmd,
+        Err(error) => {
+            crate::logging::warn(&format!(
+                "Hook 'turn_stop' command '{command_line}' is invalid: {error}"
+            ));
+            return None;
+        }
+    };
+    let mut cmd = tokio::process::Command::from(std_cmd);
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    let child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            crate::logging::warn(&format!(
+                "Hook 'turn_stop' command '{command_line}' failed to start: {error}"
+            ));
+            return None;
+        }
+    };
+    let output = match tokio::time::timeout(timeout, child.wait_with_output()).await {
+        Ok(Ok(output)) => output,
+        Ok(Err(error)) => {
+            crate::logging::warn(&format!(
+                "Hook 'turn_stop' command '{command_line}' failed: {error}"
+            ));
+            return None;
+        }
+        Err(_elapsed) => {
+            crate::logging::warn(&format!(
+                "Hook 'turn_stop' command '{command_line}' timed out after {}ms",
+                timeout.as_millis()
+            ));
+            return None;
+        }
+    };
+    let reason = match output.status.code() {
+        Some(2) => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let reason = stderr.trim();
+            if reason.is_empty() {
+                "turn_stop hook asked the agent to continue".to_string()
+            } else {
+                reason.to_string()
+            }
+        }
+        Some(0) => parse_turn_stop_stdout(&String::from_utf8_lossy(&output.stdout))?,
+        _ => return None,
+    };
+    Some(truncate_bytes(&reason, FEEDBACK_LIMIT).to_string())
+}
+
+/// `{"decision":"block","reason":...}` on exit 0 continues the turn.
+fn parse_turn_stop_stdout(stdout: &str) -> Option<String> {
+    let trimmed = stdout.trim();
+    if !trimmed.starts_with('{') {
+        return None;
+    }
+    let value: Value = serde_json::from_str(trimmed).ok()?;
+    let decision = json_str(&value, "decision")?.to_ascii_lowercase();
+    if decision != "block" {
+        return None;
+    }
+    Some(
+        json_str(&value, "reason")
+            .unwrap_or("turn_stop hook asked the agent to continue")
+            .to_string(),
+    )
 }
 
 /// Run the `post_tool_feedback` hooks for a completed tool call, in

@@ -153,6 +153,17 @@ done <<<"$JCODE_HOOK_TOUCHED_PATHS"
 exit 0
 ```
 
+## Gate hook: `turn_stop`
+
+Claude Code `Stop` equivalent (Tuna fork). Runs synchronously when the model
+is about to end a turn (streaming chat turns and `jcode run`). Exit 2 (stderr
+is the reason) or exit 0 with `{"decision":"block","reason":"..."}` keeps the
+turn going: the reason is appended as a `<system-reminder>` and the model
+loop runs again. Anything else ends the turn normally. Fields: those of
+`turn_end` plus `JCODE_HOOK_STOP_HOOK_ACTIVE` (`1` after a forced
+continuation; Claude's `stop_hook_active`). Limits: `turn_stop_timeout_ms`
+(default 15000), `turn_stop_max_continuations` (default 2).
+
 ## Gate hook: `pre_tool`
 
 `pre_tool` runs **synchronously before every tool call** and can block it:
