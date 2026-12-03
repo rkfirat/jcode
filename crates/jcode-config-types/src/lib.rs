@@ -882,6 +882,17 @@ pub struct HooksConfig {
     /// Fields: STATUS ("ok"/"error"), DURATION_MS, MODEL, LAST_ASSISTANT_TEXT.
     /// Env override: JCODE_HOOK_TURN_END.
     pub turn_end: Option<HookCommands>,
+    /// Gate hook when an agent turn is about to finish (Claude Code `Stop`
+    /// equivalent). Same fields as turn_end plus STOP_HOOK_ACTIVE ("1" when
+    /// the turn already continued because of this hook). Exit 2 (stderr) or
+    /// exit 0 with `{"decision":"block","reason":...}` continues the turn with
+    /// the reason as a system reminder; anything else lets the turn end.
+    /// Env override: JCODE_HOOK_TURN_STOP.
+    pub turn_stop: Option<HookCommands>,
+    /// Max milliseconds to wait for each turn_stop hook (default: 15000).
+    pub turn_stop_timeout_ms: u64,
+    /// Max continuations a turn_stop hook may force in one turn (default: 2).
+    pub turn_stop_max_continuations: u32,
     /// Runs when a session becomes active (created or resumed).
     /// Fields: SOURCE ("create"/"resume").
     /// Env override: JCODE_HOOK_SESSION_START.
@@ -919,6 +930,9 @@ impl Default for HooksConfig {
             pre_tool_transform_timeout_ms: 500,
             turn_start: None,
             turn_end: None,
+            turn_stop: None,
+            turn_stop_timeout_ms: 15_000,
+            turn_stop_max_continuations: 2,
             session_start: None,
             session_end: None,
             pre_tool: None,
