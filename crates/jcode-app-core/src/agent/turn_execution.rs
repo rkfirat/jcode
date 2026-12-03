@@ -69,7 +69,27 @@ impl Agent {
         let turn_started_at = Instant::now();
         let start_message_index = self.message_count();
         self.fire_turn_start_hook("run");
-        let result = self.run_turn(true).await.map(|_| ());
+        let mut result = self.run_turn(true).await.map(|_| ());
+        let mut continuations = 0u32;
+        while result.is_ok() && !self.is_graceful_shutdown() {
+            let Some(reason) = self
+                .run_turn_stop_hook(turn_started_at, start_message_index, continuations > 0)
+                .await
+            else {
+                break;
+            };
+            continuations += 1;
+            if let Err(error) =
+                self.append_turn_system_reminder(&format!("[turn_stop hook] {}", reason.trim()))
+            {
+                result = Err(error);
+                break;
+            }
+            result = self.run_turn(true).await.map(|_| ());
+            if continuations >= crate::config::config().hooks.turn_stop_max_continuations {
+                break;
+            }
+        }
         // `jcode run` uses this path, so headless turns fire the same
         // lifecycle hooks as streaming turns (docs/HOOKS.md).
         self.fire_turn_end_hook(&result, turn_started_at, start_message_index);
@@ -231,7 +251,30 @@ impl Agent {
         let turn_started_at = Instant::now();
         let start_message_index = self.message_count();
         self.fire_turn_start_hook("chat");
-        let result = self.run_turn_streaming_mpsc(event_tx).await;
+        let mut result = self.run_turn_streaming_mpsc(event_tx.clone()).await;
+        let mut continuations = 0u32;
+        while result.is_ok() && !self.is_graceful_shutdown() {
+            let Some(reason) = self
+                .run_turn_stop_hook(turn_started_at, start_message_index, continuations > 0)
+                .await
+            else {
+                break;
+            };
+            continuations += 1;
+            let reminder_start = self.session.messages.len();
+            if let Err(error) = self.append_turn_system_reminder(&format!(
+                "[turn_stop hook] {}",
+                reason.trim()
+            )) {
+                result = Err(error);
+                break;
+            }
+            self.emit_context_messages_since(reminder_start, &event_tx);
+            result = self.run_turn_streaming_mpsc(event_tx.clone()).await;
+            if continuations >= crate::config::config().hooks.turn_stop_max_continuations {
+                break;
+            }
+        }
         self.fire_turn_end_hook(&result, turn_started_at, start_message_index);
         result
     }
@@ -396,6 +439,33 @@ impl Agent {
             event = event.cwd(cwd);
         }
         crate::hooks::dispatch_observer(event);
+    }
+
+    /// Run the `turn_stop` gate (Claude Code `Stop`). Returns the reason to
+    /// continue the turn, or None to let it end.
+    async fn run_turn_stop_hook(
+        &self,
+        started_at: Instant,
+        start_message_index: usize,
+        stop_hook_active: bool,
+    ) -> Option<String> {
+        if !crate::hooks::hook_configured("turn_stop") {
+            return None;
+        }
+        let mut event = crate::hooks::HookEvent::new("turn_stop")
+            .session_id(self.session.id.clone())
+            .field("STATUS", "ok")
+            .field("DURATION_MS", started_at.elapsed().as_millis().to_string())
+            .field("MODEL", self.provider_model())
+            .field("STOP_HOOK_ACTIVE", if stop_hook_active { "1" } else { "0" });
+        if let Some(cwd) = self.working_dir() {
+            event = event.cwd(cwd);
+        }
+        if let Some(text) = self.latest_assistant_text_after(start_message_index) {
+            let snippet: String = text.chars().take(4000).collect();
+            event = event.field("LAST_ASSISTANT_TEXT", snippet);
+        }
+        crate::hooks::run_turn_stop_gate(&event).await
     }
 
     /// Fire the `turn_end` observer hook with turn outcome metadata.

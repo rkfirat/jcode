@@ -626,3 +626,31 @@ async fn hook_process_replaces_daemon_terminal_env_with_client_snapshot() {
         "client-pane-b|herdr-pane-b|client-pane-b|herdr-pane-b"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn turn_stop_gate_continues_on_exit_two_or_json_block_only() {
+    let _guard = crate::storage::lock_test_env();
+    let temp = tempfile::TempDir::new().expect("temp dir");
+    let cases = [
+        ("#!/bin/sh\necho 'write the receipt' >&2\nexit 2\n", Some("write the receipt")),
+        ("#!/bin/sh\necho '{\"decision\":\"block\",\"reason\":\"json reason\"}'\n", Some("json reason")),
+        ("#!/bin/sh\necho '{\"decision\":\"approve\"}'\n", None),
+        ("#!/bin/sh\necho ignored >&2\nexit 1\n", None),
+        ("#!/bin/sh\n[ \"$JCODE_HOOK_STOP_HOOK_ACTIVE\" = 1 ] && exit 0\nexit 2\n", None),
+    ];
+    let previous = std::env::var_os("JCODE_HOOK_TURN_STOP");
+    for (index, (body, expected)) in cases.iter().enumerate() {
+        let script = write_executable_script(temp.path(), &format!("stop-{index}.sh"), body);
+        crate::env::set_var("JCODE_HOOK_TURN_STOP", script.to_string_lossy().to_string());
+        let event = HookEvent::new("turn_stop")
+            .session_id("ses_stop")
+            .field("STOP_HOOK_ACTIVE", "1");
+        let reason = run_turn_stop_gate(&event).await;
+        assert_eq!(reason.as_deref(), *expected, "case {index}");
+    }
+    match previous {
+        Some(value) => crate::env::set_var("JCODE_HOOK_TURN_STOP", value),
+        None => crate::env::remove_var("JCODE_HOOK_TURN_STOP"),
+    }
+}
