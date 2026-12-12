@@ -191,11 +191,29 @@ pub(super) fn handle_close_applet(
     }
 }
 
+/// Context needed to start a turn after a `!` shell command finishes (fork, 12.12).
+pub(super) struct InputShellWake {
+    pub session_id: String,
+    pub sessions: SessionAgents,
+    pub swarm: super::live_turn::LiveTurnSwarmContext,
+}
+
+const INPUT_SHELL_REMINDER: &str = "The user ran a shell command in the input line (`!`). Its result follows. Read it first, tell the user in one or two sentences what it shows (success, error, key values), and if it failed diagnose it and continue the task you were working on.";
+
+/// `!` output wakes an idle agent unless `JCODE_SHELL_WAKE=0`.
+fn input_shell_wake_enabled() -> bool {
+    !matches!(
+        std::env::var("JCODE_SHELL_WAKE").ok().as_deref(),
+        Some("0" | "false" | "off")
+    )
+}
+
 pub(super) fn handle_input_shell(
     id: u64,
     command: String,
     agent: &Arc<Mutex<Agent>>,
     client_event_tx: &mpsc::UnboundedSender<ServerEvent>,
+    wake: Option<InputShellWake>,
 ) {
     let agent = Arc::clone(agent);
     let tx = client_event_tx.clone();
@@ -240,22 +258,39 @@ pub(super) fn handle_input_shell(
             },
         };
 
-        // Ajan da görsün (fork, 24.11): `!komut` çıktısı bir sonraki turda modele gider. Ekranda zaten sonuç kartı
-        // var; bu kayıt System rolüyle gösterilir, çift görünmez.
-        {
-            let text = format!(
-                "<system-reminder>\nThe user ran a shell command in the input line (`!`). Its result follows; take it into account.\n\n{}\n</system-reminder>",
-                crate::message::format_input_shell_result_markdown(&result)
-            );
-            let mut agent_guard = agent.lock().await;
-            agent_guard.add_message_with_display_role(
-                crate::message::Role::User,
-                vec![crate::message::ContentBlock::Text { text, cache_control: None }],
-                Some(crate::session::StoredDisplayRole::System),
-            );
-        }
+        let result_md = crate::message::format_input_shell_result_markdown(&result);
         let _ = tx.send(ServerEvent::InputShellResult { result });
         let _ = tx.send(ServerEvent::Done { id });
+
+        // Fork (12.12): an idle agent answers the `!` output on its own, like a
+        // background-task wake. Busy or unreachable agent: keep the output for
+        // the next turn (24.11 behaviour).
+        if let Some(wake) = wake.filter(|_| input_shell_wake_enabled())
+            && let Some(guard) =
+                super::live_turn::idle_live_agent(&wake.session_id, &wake.sessions, &wake.swarm.members)
+                    .await
+        {
+            let detail = Some(truncate_str(&result_md, 120).to_string());
+            super::live_turn::spawn_tracked_live_turn(
+                &wake.session_id,
+                guard,
+                result_md,
+                Some(INPUT_SHELL_REMINDER.to_string()),
+                Some(crate::session::StoredDisplayRole::System),
+                detail,
+                wake.swarm,
+            )
+            .await;
+            return;
+        }
+
+        let text = format!("<system-reminder>\n{INPUT_SHELL_REMINDER}\n\n{result_md}\n</system-reminder>");
+        let mut agent_guard = agent.lock().await;
+        agent_guard.add_message_with_display_role(
+            crate::message::Role::User,
+            vec![crate::message::ContentBlock::Text { text, cache_control: None }],
+            Some(crate::session::StoredDisplayRole::System),
+        );
     });
 }
 

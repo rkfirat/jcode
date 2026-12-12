@@ -2578,7 +2578,18 @@ pub(super) async fn handle_client(
             }
 
             Request::InputShell { id, command } => {
-                handle_input_shell(id, command, &agent, &client_event_tx);
+                let wake = super::client_actions::InputShellWake {
+                    session_id: client_session_id.clone(),
+                    sessions: sessions.clone(),
+                    swarm: super::live_turn::LiveTurnSwarmContext::new(
+                        &swarm_members,
+                        &swarms_by_id,
+                        &event_history,
+                        &event_counter,
+                        &swarm_event_tx,
+                    ),
+                };
+                handle_input_shell(id, command, &agent, &client_event_tx, Some(wake));
             }
 
             // === Agent communication ===
