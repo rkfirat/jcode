@@ -539,6 +539,10 @@ fn code_bg() -> Color {
 fn code_fg() -> Color {
     rgb(180, 180, 180)
 }
+/// Inline `code` (paths, commands) in Claude Code's lavender, no fill (fork 15.12).
+fn inline_code_fg() -> Color {
+    rgb(177, 185, 249)
+}
 fn math_fg() -> Color {
     rgb(MATH_FOREGROUND.0, MATH_FOREGROUND.1, MATH_FOREGROUND.2)
 }

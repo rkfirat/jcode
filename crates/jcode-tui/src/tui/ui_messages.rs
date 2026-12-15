@@ -4368,7 +4368,6 @@ fn expanded_diff_row(
         }
     }
     for span in markdown::highlight_line(&source, file_ext) {
-        let span = tint_span_with_diff_color(span, color);
         let mut text = String::new();
         for ch in span.content.chars() {
             let cells = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
@@ -4388,7 +4387,9 @@ fn expanded_diff_row(
         }
     }
     rows.push(Line::from(spans).alignment(Alignment::Left));
-    rows
+    rows.into_iter()
+        .map(|row| paint_diff_row(row, line.kind, width, 0).alignment(Alignment::Left))
+        .collect()
 }
 
 fn render_tool_failure_reason(content: &str, width: usize, indent: usize) -> Line<'static> {

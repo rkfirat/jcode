@@ -16,7 +16,10 @@ fn expanded_diff_rows_fit_narrow_widths_and_expand_tabs() {
         );
     }
     let rows = expanded_diff_row(&parsed, None, 3, 60);
-    assert_eq!(extract_line_text(&rows[0]), "│ 123 -     界  value");
+    assert_eq!(extract_line_text(&rows[0]).trim_end(), "│ 123 -     界  value");
+    // Fork (15.12): the row sits on a full-width band, Claude Code style.
+    assert_eq!(rows[0].width(), 60);
+    assert!(rows[0].spans.iter().all(|span| span.style.bg.is_some()));
     assert_eq!(rows[0].spans[1].style.fg, Some(diff_del_color()));
     let blank = ParsedDiffLine {
         content: String::new(),

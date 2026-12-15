@@ -43,6 +43,33 @@ pub(crate) mod tests_tool_call_details_override {
     }
 }
 
+/// Tool calls the user expanded with a click (fork 15.12), keyed by call id.
+static EXPANDED_TOOL_CALLS: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn tool_call_expanded(id: &str) -> bool {
+    !id.is_empty()
+        && EXPANDED_TOOL_CALLS
+            .lock()
+            .ok()
+            .and_then(|set| set.as_ref().map(|set| set.contains(id)))
+            .unwrap_or(false)
+}
+
+/// Flip the expanded state of tool call `id`; returns the new state.
+pub(crate) fn toggle_tool_call_expanded(id: &str) -> bool {
+    let Ok(mut guard) = EXPANDED_TOOL_CALLS.lock() else {
+        return false;
+    };
+    let set = guard.get_or_insert_with(Default::default);
+    if set.remove(id) {
+        false
+    } else {
+        set.insert(id.to_string());
+        true
+    }
+}
+
 #[cfg(not(test))]
 pub(crate) fn show_bash_output() -> bool {
     crate::config::config().display.show_bash_output

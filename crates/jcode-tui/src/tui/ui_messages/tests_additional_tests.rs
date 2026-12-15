@@ -38,6 +38,6 @@ fn expanded_diff_rows_preserve_source_and_align_continuations() {
             reconstructed.push_str(&span.content);
         }
     }
-    assert_eq!(reconstructed, source);
+    assert_eq!(reconstructed.trim_end(), source);
     assert_eq!(rows[0].spans[1].style.fg, Some(diff_add_color()));
 }

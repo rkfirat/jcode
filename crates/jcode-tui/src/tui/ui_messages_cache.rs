@@ -29,6 +29,14 @@ where
     if msg.role == "background_task" && msg.content.contains("_Called at:_ `") {
         return project(&render(msg, width, diff_mode));
     }
+    // A click-expanded tool row renders its body; keep the collapsed entry cached.
+    if msg
+        .tool_data
+        .as_ref()
+        .is_some_and(|tc| tools_ui::tool_call_expanded(&tc.id))
+    {
+        return project(&render(msg, width, diff_mode));
+    }
     // Finished todo reports show a relative "finished Xm ago" age.
     if msg.title.as_deref() == Some("Todo completion") && msg.content.contains("\"completed_at\"") {
         return project(&render(msg, width, diff_mode));

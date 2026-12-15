@@ -2969,6 +2969,15 @@ fn handle_server_event_inner(
                         .unwrap_or_else(|| DisplayMessage::system(content.clone()));
                     app.push_display_message(row);
                 }
+            } else if role == "system"
+                && (content.starts_with("Shell command · ")
+                    || super::super::turn::system_reminder::system_reminder_body(&content)
+                        .is_some_and(|body| {
+                            body.starts_with("The user ran a shell command in the input line")
+                        }))
+            {
+                // Fork (15.12): the `!` result card is already on screen and the
+                // wake reminder is model-facing only; showing them repeats the card.
             } else if let Some(swarm) =
                 super::super::remote_notifications::swarm_delivery_display_message(&content)
             {

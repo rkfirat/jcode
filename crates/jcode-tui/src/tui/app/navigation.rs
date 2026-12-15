@@ -269,6 +269,31 @@ impl App {
         }
     }
 
+    /// Fork (15.12): a click on a tool row toggles its full input/output.
+    pub(super) fn try_toggle_tool_expand_at(&mut self, column: u16, row: u16) -> bool {
+        let Some(msg_idx) = super::super::ui::chat_message_index_from_screen(column, row) else {
+            return false;
+        };
+        let Some(id) = self
+            .display_messages
+            .get(msg_idx)
+            .and_then(|message| message.tool_data.as_ref())
+            .filter(|tc| !tc.id.is_empty() && tc.name != "batch")
+            .map(|tc| tc.id.clone())
+        else {
+            return false;
+        };
+        let expanded = super::super::ui::tools_ui::toggle_tool_call_expanded(&id);
+        self.bump_display_messages_version();
+        self.request_full_repaint();
+        self.set_status_notice(if expanded {
+            "Tool output expanded · click again to collapse"
+        } else {
+            "Tool output collapsed"
+        });
+        true
+    }
+
     /// Toggle the collapsed/expanded state of the swarm notification at
     /// transcript index `msg_idx`. Returns `true` when the message was a
     /// collapsible swarm card and its state changed.
@@ -1735,6 +1760,16 @@ impl App {
             && self.try_open_link_at(mouse.column, mouse.row)
         {
             finish_mouse_event!(false, "open_link");
+        }
+
+        if matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left))
+            && self.try_toggle_tool_expand_at(mouse.column, mouse.row)
+        {
+            finish_mouse_event!(false, "toggle_tool_expand");
+        }
+
+        if self.try_multi_click_select(mouse) {
+            finish_mouse_event!(false, "multi_click_select");
         }
 
         if mouse.modifiers.contains(KeyModifiers::CONTROL)

@@ -108,8 +108,8 @@ fn core_marks_bold_and_code_styling() {
     assert!(
         spans
             .iter()
-            .any(|s| s.content.contains("code") && s.style.bg.is_some()),
-        "inline code should carry a background fill"
+            .any(|s| s.content.contains("code") && s.style.bg.is_none() && s.style.fg.is_some()),
+        "inline code is colored text without a fill (fork 15.12, Claude Code style)"
     );
 }
 

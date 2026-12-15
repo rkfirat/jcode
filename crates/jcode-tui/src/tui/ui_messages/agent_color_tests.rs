@@ -229,7 +229,8 @@ fn swarm_agent_expansion_preserves_markdown_modifiers_and_semantic_code_colors()
         .find(|span| span.content.contains("inline_code"))
         .unwrap();
     assert_ne!(inline_code.style.fg, Some(accent));
-    assert!(inline_code.style.bg.is_some());
+    // Fork (15.12): inline code is colored text without a fill.
+    assert!(inline_code.style.fg.is_some());
     assert!(
         spans
             .iter()

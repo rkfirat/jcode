@@ -405,6 +405,34 @@ fn parse_diff_line(raw_line: &str) -> Option<ParsedDiffLine> {
     None
 }
 
+/// Claude Code style row band behind changed lines (fork 15.12).
+pub(super) fn diff_line_bg(kind: DiffLineKind) -> Color {
+    match kind {
+        DiffLineKind::Add => super::color_support::rgb(34, 92, 43),
+        DiffLineKind::Del => super::color_support::rgb(122, 41, 54),
+    }
+}
+
+/// Paint a diff row on its band: spans from `skip` on get the row background
+/// and the row is padded to `width`, so the band runs edge to edge.
+pub(super) fn paint_diff_row(
+    mut line: Line<'static>,
+    kind: DiffLineKind,
+    width: usize,
+    skip: usize,
+) -> Line<'static> {
+    let bg = diff_line_bg(kind);
+    for span in line.spans.iter_mut().skip(skip) {
+        span.style = span.style.bg(bg);
+    }
+    let used = line.width();
+    if used < width {
+        line.spans
+            .push(Span::styled(" ".repeat(width - used), Style::default().bg(bg)));
+    }
+    line
+}
+
 pub(super) fn tint_span_with_diff_color(span: Span<'static>, diff_color: Color) -> Span<'static> {
     let (dr, dg, db) = match diff_color {
         Color::Rgb(r, g, b) => (r, g, b),

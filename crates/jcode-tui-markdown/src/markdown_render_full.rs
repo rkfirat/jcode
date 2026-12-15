@@ -600,7 +600,7 @@ fn render_markdown_with_options(
                     current_spans.push(Span::styled(
                         code.to_string(),
                         apply_inline_decorations(
-                            Style::default().fg(code_fg()).bg(code_bg()),
+                            Style::default().fg(inline_code_fg()),
                             strike,
                             !link_targets.is_empty(),
                         ),

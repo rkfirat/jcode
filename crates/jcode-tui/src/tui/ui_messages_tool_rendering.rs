@@ -316,6 +316,10 @@ pub(crate) fn render_tool_message(
             }
         }
     }
+    let click_expanded = tc.name != "batch" && tools_ui::tool_call_expanded(&tc.id);
+    if click_expanded {
+        lines.extend(render_expanded_tool_body(tc, &msg.content, row_width));
+    }
     if is_error && (tc.name != "batch" || batch_counts.is_none()) {
         lines.push(render_tool_failure_reason(&msg.content, row_width, 2));
         if centered {
@@ -374,6 +378,7 @@ pub(crate) fn render_tool_message(
 
     if tools_ui::canonical_tool_name(&tc.name) == "bash"
         && tools_ui::show_bash_output()
+        && !click_expanded
         && msg.content.trim() != "Command completed successfully (no output)"
     {
         const MAX_COLLAPSED_OUTPUT_LINES: usize = 3;
@@ -627,18 +632,21 @@ pub(crate) fn render_tool_message(
                     let truncated = &content[..end];
                     let highlighted = markdown::highlight_line(truncated, file_ext);
                     for span in highlighted {
-                        spans.push(tint_span_with_diff_color(span, base_color));
+                        spans.push(span);
                     }
                     spans.push(Span::styled("…", Style::default().fg(dim_color())));
                 } else {
                     let highlighted = markdown::highlight_line(content.as_str(), file_ext);
                     for span in highlighted {
-                        spans.push(tint_span_with_diff_color(span, base_color));
+                        spans.push(span);
                     }
                 }
             }
 
-            lines.push(Line::from(spans).alignment(ratatui::layout::Alignment::Left));
+            lines.push(
+                paint_diff_row(Line::from(spans), line.kind, row_width, 1)
+                    .alignment(ratatui::layout::Alignment::Left),
+            );
         }
 
         let footer = format!("{pad_str}╰─");
@@ -656,4 +664,53 @@ pub(crate) fn render_tool_message(
     }
 
     lines
+}
+
+/// Full input and output of a tool row the user clicked open (fork 15.12),
+/// the per-row equivalent of Claude Code's expand.
+fn render_expanded_tool_body(tc: &ToolCall, content: &str, row_width: usize) -> Vec<Line<'static>> {
+    const MAX_LINES: usize = 80;
+    let dim = Style::default().fg(dim_color());
+    let width = row_width.saturating_sub(6).max(1);
+    let mut out = Vec::new();
+    let push = |out: &mut Vec<Line<'static>>, text: &str| {
+        let clean: String = text
+            .replace('\t', "    ")
+            .chars()
+            .filter(|c| !c.is_control())
+            .collect();
+        for mut row in markdown::wrap_line(Line::from(Span::styled(clean, dim)), width) {
+            row.spans.insert(0, Span::styled("    │ ", dim));
+            out.push(row);
+        }
+    };
+    let input = if tools_ui::canonical_tool_name(&tc.name) == "bash" {
+        tc.input
+            .get("command")
+            .and_then(|v| v.as_str())
+            .map(|command| format!("$ {}", command.trim()))
+    } else {
+        serde_json::to_string_pretty(&tc.input).ok()
+    };
+    if let Some(input) = input.filter(|text| !text.trim().is_empty() && text.trim() != "{}") {
+        for line in input.lines().take(MAX_LINES) {
+            push(&mut out, line);
+        }
+    }
+    let clean = crate::message::strip_ansi_escape_sequences(content);
+    let lines: Vec<&str> = clean.lines().collect();
+    if !lines.is_empty() {
+        out.push(Line::from(Span::styled("    ├─ output", dim)));
+    }
+    for line in lines.iter().take(MAX_LINES) {
+        push(&mut out, line);
+    }
+    if lines.len() > MAX_LINES {
+        out.push(Line::from(Span::styled(
+            format!("    │ … {} more lines", lines.len() - MAX_LINES),
+            dim,
+        )));
+    }
+    out.push(Line::from(Span::styled("    ╰─ click to collapse", dim)));
+    out
 }

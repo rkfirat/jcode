@@ -28,7 +28,7 @@ use super::info_widget;
 use super::markdown;
 use super::ui_diff::{
     DiffLineKind, ParsedDiffLine, collect_diff_lines, diff_add_color, diff_change_counts_for_tool,
-    diff_del_color, generate_diff_lines_from_tool_input, tint_span_with_diff_color,
+    diff_del_color, generate_diff_lines_from_tool_input, paint_diff_row, tint_span_with_diff_color,
 };
 use super::visual_debug::{
     self, FrameCaptureBuilder, ImageRegionCapture, InfoWidgetCapture, MarginsCapture,
@@ -2493,6 +2493,19 @@ pub(crate) fn inline_image_expand_target_from_screen(column: u16, row: u16) -> O
 /// `▸ expand` / `▾ collapse` badge, return the transcript message index so the
 /// caller can toggle that notification. Only clicks on the trailing badge
 /// token count, so the tldr text itself stays selectable.
+/// Transcript message index under a chat click (fork 15.12: tool expand).
+pub(crate) fn chat_message_index_from_screen(column: u16, row: u16) -> Option<usize> {
+    let point = copy_point_from_screen(column, row)?;
+    if point.pane != crate::tui::CopySelectionPane::Chat {
+        return None;
+    }
+    let snapshot = copy_snapshot_for_pane(point.pane)?;
+    match &snapshot.data {
+        CopyViewportData::ChatFrame { prepared } => prepared.message_index_at_line(point.abs_line),
+        CopyViewportData::Dense { .. } => None,
+    }
+}
+
 pub(crate) fn swarm_expand_target_from_screen(column: u16, row: u16) -> Option<usize> {
     let point = copy_point_from_screen(column, row)?;
     if point.pane != crate::tui::CopySelectionPane::Chat {

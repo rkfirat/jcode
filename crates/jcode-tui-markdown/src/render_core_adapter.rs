@@ -17,7 +17,7 @@ use ratatui::text::{Line, Span};
 
 use crate::{
     bold_color, code_bg, code_fg, heading_color, heading_h1_color, heading_h2_color,
-    heading_h3_color, html_fg, link_fg, math_fg, math_inline_fg, md_dim_color, text_color,
+    heading_h3_color, html_fg, inline_code_fg, link_fg, math_fg, math_inline_fg, md_dim_color, text_color,
 };
 
 /// Convert a parsed neutral [`Document`] into ratatui lines using the TUI
@@ -87,7 +87,8 @@ pub fn styled_line_to_line(sl: &StyledLine, kind: &BlockKind) -> Line<'static> {
 fn styled_span_to_span(span: &StyledSpan, kind: &BlockKind) -> Span<'static> {
     let mut style = Style::default().fg(role_color(span.role, kind));
 
-    if span.fill == FillRole::Code {
+    let code_block = matches!(kind, BlockKind::CodeBlock { .. });
+    if span.fill == FillRole::Code && code_block {
         style = style.bg(code_bg());
     }
     if span.attrs.bold {
@@ -115,7 +116,8 @@ fn role_color(role: StyleRole, kind: &BlockKind) -> ratatui::style::Color {
     match role {
         StyleRole::Text => text_color(),
         StyleRole::Dim => md_dim_color(),
-        StyleRole::Code => code_fg(),
+        StyleRole::Code if matches!(kind, BlockKind::CodeBlock { .. }) => code_fg(),
+        StyleRole::Code => inline_code_fg(),
         StyleRole::Link => link_fg(),
         StyleRole::Html => html_fg(),
         StyleRole::Reasoning => md_dim_color(),

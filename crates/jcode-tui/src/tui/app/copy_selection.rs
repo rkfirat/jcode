@@ -398,6 +398,53 @@ impl App {
     /// release, but the selected text remains visibly selected until the next
     /// click. Clearing it immediately made successful selections look
     /// as though they had failed, especially for short or precise drags.
+    /// Fork (15.12): double-click selects a word, triple-click a line, and
+    /// copies it, like a native terminal / Claude Code. Runs after the click
+    /// targets (links, image labels, badges, tool rows) had their turn.
+    pub(super) fn try_multi_click_select(&mut self, mouse: MouseEvent) -> bool {
+        if !matches!(mouse.kind, MouseEventKind::Up(MouseButton::Left)) || self.copy_selection_mode {
+            return false;
+        }
+        let Some(point) = crate::tui::ui::copy_point_from_screen(mouse.column, mouse.row) else {
+            return false;
+        };
+        let clicks = last_click_count(point);
+        clicks >= 2 && self.select_click_unit(point, clicks >= 3, super::helpers::copy_to_clipboard)
+    }
+
+    /// Select the word (or whole line) under `point` and copy it.
+    fn select_click_unit<F>(
+        &mut self,
+        point: crate::tui::CopySelectionPoint,
+        line_mode: bool,
+        copy_text: F,
+    ) -> bool
+    where
+        F: FnOnce(&str) -> bool,
+    {
+        let text = match point.pane {
+            crate::tui::CopySelectionPane::Chat => {
+                crate::tui::ui::copy_viewport_line_text(point.abs_line)
+            }
+            crate::tui::CopySelectionPane::SidePane => {
+                crate::tui::ui::side_pane_line_text(point.abs_line)
+            }
+            crate::tui::CopySelectionPane::Input => {
+                crate::tui::ui::input_pane_line_text(point.abs_line)
+            }
+        };
+        let Some(text) = text else {
+            return false;
+        };
+        let Some((start, end)) = click_unit_columns(&text, point.column, line_mode) else {
+            return false;
+        };
+        let at = |column| crate::tui::CopySelectionPoint { column, ..point };
+        self.collapse_selection_to(at(start));
+        self.extend_selection_to(at(end));
+        self.copy_current_selection_preserving_highlight(copy_text)
+    }
+
     fn copy_current_selection_preserving_highlight<F>(&mut self, copy_text: F) -> bool
     where
         F: FnOnce(&str) -> bool,
@@ -672,11 +719,15 @@ impl App {
                     // Returning `Some(false)` here would swallow those clicks,
                     // since the `Down` arms `copy_selection_pending_anchor` and
                     // this branch runs before the expand/link checks.
-                    return if self.copy_selection_mode {
-                        Some(false)
-                    } else {
-                        None
-                    };
+                    if self.copy_selection_mode {
+                        return Some(false);
+                    }
+                    // Fork (15.12): count the click; a double/triple click that no
+                    // click target claims selects a word/line (`try_multi_click_select`).
+                    if let Some(point) = point {
+                        register_click(point);
+                    }
+                    return None;
                 }
                 self.copy_selection_dragging = false;
                 let release_pane = self.current_copy_selection_pane();
@@ -732,5 +783,90 @@ impl App {
             }
             _ => None,
         }
+    }
+}
+
+/// Multi-click tracking (fork 15.12): clicks on the same cell within 450 ms
+/// count up (1 = click, 2 = double, 3 = triple, then wraps back to 1).
+static LAST_CLICK: std::sync::Mutex<
+    Option<(std::time::Instant, crate::tui::CopySelectionPoint, u8)>,
+> = std::sync::Mutex::new(None);
+
+fn register_click(point: crate::tui::CopySelectionPoint) -> u8 {
+    use std::time::{Duration, Instant};
+    let now = Instant::now();
+    let Ok(mut last) = LAST_CLICK.lock() else {
+        return 1;
+    };
+    let count = match *last {
+        Some((at, prev, n))
+            if prev == point && n < 3 && now.duration_since(at) <= Duration::from_millis(450) =>
+        {
+            n + 1
+        }
+        _ => 1,
+    };
+    *last = Some((now, point, count));
+    count
+}
+
+fn last_click_count(point: crate::tui::CopySelectionPoint) -> u8 {
+    LAST_CLICK
+        .lock()
+        .ok()
+        .and_then(|last| *last)
+        .filter(|(_, prev, _)| *prev == point)
+        .map(|(_, _, n)| n)
+        .unwrap_or(0)
+}
+
+/// Display-column range `[start, end)` of the word (or trimmed line) at `column`.
+fn click_unit_columns(text: &str, column: usize, line_mode: bool) -> Option<(usize, usize)> {
+    let cells: Vec<(usize, usize, char)> = {
+        let mut col = 0usize;
+        text.chars()
+            .map(|ch| {
+                let w = UnicodeWidthChar::width(ch).unwrap_or(0);
+                let cell = (col, col + w, ch);
+                col += w;
+                cell
+            })
+            .collect()
+    };
+    if line_mode {
+        let first = cells.iter().find(|c| !c.2.is_whitespace())?;
+        let last = cells.iter().rev().find(|c| !c.2.is_whitespace())?;
+        return Some((first.0, last.1));
+    }
+    let is_word = |ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/' | '~' | ':' | '@');
+    let idx = cells.iter().position(|c| column >= c.0 && column < c.1.max(c.0 + 1))?;
+    if !is_word(cells[idx].2) {
+        return None;
+    }
+    let mut lo = idx;
+    while lo > 0 && is_word(cells[lo - 1].2) {
+        lo -= 1;
+    }
+    let mut hi = idx;
+    while hi + 1 < cells.len() && is_word(cells[hi + 1].2) {
+        hi += 1;
+    }
+    // Trailing sentence punctuation is not part of a path or word.
+    while hi > lo && matches!(cells[hi].2, '.' | ':') {
+        hi -= 1;
+    }
+    Some((cells[lo].0, cells[hi].1))
+}
+
+#[cfg(test)]
+mod click_unit_tests {
+    use super::click_unit_columns;
+
+    #[test]
+    fn double_click_picks_path_word_without_trailing_dot() {
+        let text = "edit ~/projects/jcode/src/main.rs.";
+        assert_eq!(click_unit_columns(text, 10, false), Some((5, 33)));
+        assert_eq!(click_unit_columns(text, 4, false), None);
+        assert_eq!(click_unit_columns("  hi there  ", 0, true), Some((2, 10)));
     }
 }
