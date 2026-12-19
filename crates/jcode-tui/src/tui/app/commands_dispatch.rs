@@ -27,6 +27,8 @@ pub(super) fn ssh_presentation_command(input: &str) -> bool {
             | "/keybindings"
             | "/alignment"
             | "/latex"
+            | "/minimal"
+            | "/sade"
             | "/reasoning"
             | "/thinking"
             | "/thinking-display"

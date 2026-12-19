@@ -766,7 +766,7 @@ fn prepare_messages_inner(app: &dyn TuiState, width: u16, height: u16) -> Prepar
         // the header at the same screen position when the first prompt
         // arrives; the padding then simply scrolls away as the transcript
         // grows instead of vanishing in one jump.
-        let pad_top = if app.is_replay() {
+        let pad_top = if app.is_replay() || header_hidden() {
             0
         } else {
             initial_header_pad_top(height, header_prepared.wrapped_lines.len())
@@ -808,7 +808,7 @@ fn prepare_messages_inner(app: &dyn TuiState, width: u16, height: u16) -> Prepar
     // Re-apply the initial-screen centering pad above the header so the
     // transition from the empty screen to the first message does not shift
     // anything. The pad scrolls off naturally as the transcript grows.
-    let pad_top = if app.is_replay() {
+    let pad_top = if app.is_replay() || header_hidden() {
         0
     } else {
         initial_header_pad_top(height, header_prepared.wrapped_lines.len())
@@ -980,7 +980,23 @@ fn header_prep_signature(app: &dyn TuiState, width: u16) -> u64 {
     hasher.finish()
 }
 
+/// Session-only `/minimal` switch: when set, the startup header block
+/// (client/server, model, account router, mcp, skills, cwd) is not rendered.
+static HEADER_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn header_hidden() -> bool {
+    HEADER_HIDDEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub(crate) fn set_header_hidden(hidden: bool) {
+    HEADER_HIDDEN.store(hidden, std::sync::atomic::Ordering::Relaxed);
+    invalidate_header_prep_cache();
+}
+
 fn prepare_header_cached(app: &dyn TuiState, width: u16) -> Arc<PreparedMessages> {
+    if header_hidden() && !super::secondary_render_active() {
+        return Arc::new(empty_prepared_messages());
+    }
     let build = || {
         let (mut all_header_lines, secondary_lines) = header::build_header_sections(app, width);
         all_header_lines.extend(secondary_lines);

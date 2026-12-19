@@ -3246,6 +3246,60 @@ pub(super) fn handle_display_settings_command(app: &mut App, trimmed: &str) -> b
         || handle_compact_notifications_command(app, trimmed)
         || handle_show_agentgrep_output_command(app, trimmed)
         || handle_tool_call_details_command(app, trimmed)
+        || handle_minimal_command(app, trimmed)
+}
+
+/// Widget visibility before `/minimal` turned it off, restored on exit.
+static MINIMAL_RESTORE_WIDGETS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+/// Session-only: hide the startup header block and the info widgets
+/// (Commits, Overview, ...) to get a clean screen, and bring them back.
+pub(super) fn handle_minimal_command(app: &mut App, trimmed: &str) -> bool {
+    let rest =
+        slash_command_rest(trimmed, "/minimal").or_else(|| slash_command_rest(trimmed, "/sade"));
+    let Some(rest) = rest else {
+        return false;
+    };
+    let active = crate::tui::ui::prepare::header_hidden();
+    let target = match rest.trim().to_ascii_lowercase().as_str() {
+        "" | "toggle" => !active,
+        "on" | "ac" | "aç" => true,
+        "off" | "kapat" => false,
+        "status" => {
+            app.set_status_notice(format!(
+                "Minimal mode: {}",
+                if active { "ON" } else { "OFF" }
+            ));
+            return true;
+        }
+        _ => {
+            app.push_display_message(DisplayMessage::error(
+                "Usage: /minimal [on|off|status]  (no argument toggles)".to_string(),
+            ));
+            return true;
+        }
+    };
+    if target != active {
+        if target {
+            MINIMAL_RESTORE_WIDGETS.store(
+                crate::tui::info_widget::is_enabled(),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            crate::tui::info_widget::set_enabled(false);
+        } else {
+            crate::tui::info_widget::set_enabled(
+                MINIMAL_RESTORE_WIDGETS.load(std::sync::atomic::Ordering::Relaxed),
+            );
+        }
+        crate::tui::ui::prepare::set_header_hidden(target);
+    }
+    app.set_status_notice(if target {
+        "Minimal mode: ON (header + widgets hidden, /minimal to restore)"
+    } else {
+        "Minimal mode: OFF"
+    });
+    true
 }
 
 pub(super) fn handle_config_command(app: &mut App, trimmed: &str) -> bool {

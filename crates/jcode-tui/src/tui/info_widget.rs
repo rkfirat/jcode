@@ -1045,6 +1045,14 @@ pub fn toggle_enabled() {
     }
 }
 
+/// Set widget visibility explicitly (used by `/minimal`).
+pub fn set_enabled(enabled: bool) {
+    let mut guard = get_or_init_state();
+    if let Some(state) = guard.as_mut() {
+        state.enabled = enabled;
+    }
+}
+
 /// Check if widget is enabled by user
 pub fn is_enabled() -> bool {
     get_or_init_state()

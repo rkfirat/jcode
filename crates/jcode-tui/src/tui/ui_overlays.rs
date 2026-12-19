@@ -346,6 +346,10 @@ pub(super) fn draw_help_overlay(frame: &mut Frame, area: Rect, scroll: usize, ap
     ));
     lines.push(help_entry("/version", "Show version and build details"));
     lines.push(help_entry(
+        "/minimal",
+        "Hide/show the header block and info widgets",
+    ));
+    lines.push(help_entry(
         "/changelog",
         "Show recent changes in this build",
     ));

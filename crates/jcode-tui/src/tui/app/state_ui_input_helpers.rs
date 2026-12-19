@@ -128,6 +128,11 @@ const REGISTERED_COMMANDS: &[RegisteredCommand] = &[
         "Toggle LaTeX images (on/off/status/none/unicode/image)",
     ),
     RegisteredCommand::public(
+        "/minimal",
+        "Temporarily hide the header block and info widgets (toggle/on/off)",
+    ),
+    RegisteredCommand::hidden("/sade", "Alias for /minimal"),
+    RegisteredCommand::public(
         "/thinking-display",
         "Show/hide the model's thinking text (off/full/current)",
     ),
@@ -1734,6 +1739,7 @@ impl App {
                 | "/compact mode"
                 | "/alignment"
                 | "/latex"
+                | "/minimal"
                 | "/compact-notifications"
                 | "/show-agentgrep-output"
                 | "/reasoning"
